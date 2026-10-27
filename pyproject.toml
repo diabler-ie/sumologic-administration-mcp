@@ -1,0 +1,64 @@
+[project]
+name = "sumologic-administration-mcp"
+version = "0.1.0"
+description = "MCP server for administering Sumo Logic and Cloud SIEM across many instances"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Kevin Wolfe" }]
+requires-python = ">=3.10"
+keywords = ["sumologic", "cloud-siem", "mcp", "model-context-protocol"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = [
+    "anyio>=4.5",
+    "mcp[cli]>=1.0.0,<2",
+    "httpx>=0.27.0",
+]
+
+[project.urls]
+Repository = "https://github.com/diabler-ie/sumologic-administration-mcp"
+Issues = "https://github.com/diabler-ie/sumologic-administration-mcp/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "pyright>=1.1.350",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.pyright]
+include = ["src"]
+exclude = ["**/__pycache__", "**/.venv"]
+pythonVersion = "3.10"
+typeCheckingMode = "basic"
+reportMissingImports = "error"
+reportMissingTypeStubs = "none"
+
+[project.scripts]
+sumologic-mcp = "sumologic_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sumologic_mcp"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/.qwen",
+    "/.pytest_cache",
+    "/.uv-cache",
+    "/**/.DS_Store",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

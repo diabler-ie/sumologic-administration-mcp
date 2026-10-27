@@ -1,0 +1,22 @@
+# Secrets
+.env
+
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local notes
+bugs_to_fix.md
+
+# Local agent/editor state
+.qwen/
+
+# macOS
+.DS_Store
