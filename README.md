@@ -384,6 +384,19 @@ gitleaks git --staged            # what `git add` has queued
 gitleaks git --log-opts=main..   # commits not yet on main
 ```
 
+### Publishing a release
+
+Development happens in a private repository with full history. The public
+repository receives one squashed snapshot per release, so author identities,
+commit messages, and removed files never leave the private side. Run
+`scripts/publish.sh` from a clean, committed source tree: it runs the tests,
+rebuilds a persistent clone of the mirror from `git archive HEAD`, scans the
+result with gitleaks plus a word list kept outside the repository, refuses
+to commit under a non-noreply address, and pushes. `--dry-run` stops before
+the push; `-m` overrides the generated message, which otherwise lists the
+private commit subjects since the last publish. See the script header for
+the environment variables.
+
 ### The design rule behind most of the code
 
 Every layer this server talks to has been observed to prefer silence over
