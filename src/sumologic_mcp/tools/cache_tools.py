@@ -114,7 +114,9 @@ def register_tools(mcp: FastMCP) -> None:
 
         After calling any list_* tool, use the returned cache_id to selectively
         retrieve only the fields you need. This avoids loading large API responses
-        into the context window.
+        into the context window. For cached listings, has_more refers to
+        matches in this cache. A source warning or truncated flag still
+        applies on the last page.
 
         Responses (and list_* profiles) also carry a `file` path: an on-disk
         JSON mirror of the full cached item set. Routing: use query_cached to

@@ -9,7 +9,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from ..client import ensure_success, request, request_json, paginate_cse
-from ..cache import store_and_profile
+from ..cache import store_paginated
 from ..util import format_response, safe_id, tool_safe, write_tool
 from ..util import identity_guard, label_cse_name, label_match_list_item
 from ..multi import (
@@ -38,7 +38,7 @@ def register_tools(mcp: FastMCP) -> None:
             max_results: Max lists to return. Default 100.
         """
         result = await paginate_cse(instance, "/sec/v1/suppress-lists", max_items=max_results)
-        return store_and_profile(result.items, f"suppress_lists:{instance}", truncated=result.truncated)
+        return store_paginated(result, f"suppress_lists:{instance}")
 
     @mcp.tool()
     @tool_safe
@@ -269,10 +269,7 @@ def register_tools(mcp: FastMCP) -> None:
                 params += f"&listIds={lid.strip()}" if params else f"listIds={lid.strip()}"
         path = f"/sec/v1/suppress-list-items?{params}" if params else "/sec/v1/suppress-list-items"
         result = await paginate_cse(instance, path, max_items=max_results)
-        return store_and_profile(
-            result.items, f"suppress_list_items:{instance}",
-            truncated=result.truncated, extra=extra,
-        )
+        return store_paginated(result, f"suppress_list_items:{instance}", extra=extra)
 
     @mcp.tool()
     @tool_safe

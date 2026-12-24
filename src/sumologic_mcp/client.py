@@ -20,9 +20,10 @@ import httpx
 
 @dataclass
 class PaginatedResult:
-    """Return type for paginate_offset and paginate_cse."""
+    """Incomplete listings set truncated even when the cause isn't a result cap."""
     items: list[dict[str, Any]]
     truncated: bool
+    warning: str | None = None
 
 from .config import Instance, registry, DEPLOYMENT_URLS, LEGACY_US1_URL
 from .actions import current_invocation, request_instance
@@ -430,15 +431,40 @@ async def paginate_cse(
 
     CSE uses offset/limit with a total count in the response.
     Response envelope: {"data": {"objects": [...], "total": N}}
-    Returns PaginatedResult with truncated=True if max_items cap was hit.
+    A missing or contradictory total cannot establish absence. Preserve
+    the bounded first page and mark it incomplete for every consumer.
     """
     separator = "&" if "?" in path else "?"
+    sem = asyncio.Semaphore(CSE_MAX_CONCURRENT_PAGES)
 
-    first_path = f"{path}{separator}limit={page_size}&offset=0"
-    data = await request_json(instance_name, "GET", first_path, **kwargs)
+    async def _fetch_page(offset: int) -> tuple[list[dict[str, Any]], Any]:
+        p = f"{path}{separator}limit={page_size}&offset={offset}"
+        async with sem:
+            response = await request_json(instance_name, "GET", p, **kwargs)
+        data = response.get("data") if isinstance(response, dict) else None
+        if not isinstance(data, dict):
+            raise ValueError(f"Invalid CSE response at offset {offset}: missing data.objects.")
+        objects = data.get("objects")
+        if not isinstance(objects, list) or not all(isinstance(obj, dict) for obj in objects):
+            raise ValueError(
+                f"Invalid CSE response at offset {offset}: expected a data.objects array of objects."
+            )
+        return objects, data.get("total")
 
-    first_objects = data.get("data", {}).get("objects", [])
-    total = data.get("data", {}).get("total", 0)
+    def _incomplete(items: list[dict[str, Any]], warning: str) -> PaginatedResult:
+        if max_items and len(items) > max_items:
+            items = items[:max_items]
+            warning += f" The local limit also restricted the result to {max_items} items."
+        return PaginatedResult(items, truncated=True, warning=warning)
+
+    first_objects, total = await _fetch_page(0)
+    # bool is an int subclass. A false total used to discard every returned row.
+    if type(total) is not int or total < len(first_objects):
+        return _incomplete(
+            first_objects,
+            "CSE data.total is missing, invalid or smaller than the returned page. "
+            "Only the first page was read. Absence cannot be established.",
+        )
     logger.debug("paginate_cse %s page 1: got %d items (total %d)", path, len(first_objects), total)
 
     target = min(total, max_items) if max_items else total
@@ -449,21 +475,25 @@ async def paginate_cse(
         logger.info("paginate_cse %s complete: %d items in 1 page (truncated=%s)", path, len(items), truncated)
         return PaginatedResult(items=items, truncated=truncated)
 
-    remaining_offsets = list(range(page_size, target, page_size))
-    sem = asyncio.Semaphore(CSE_MAX_CONCURRENT_PAGES)
-
-    async def _fetch_page(offset: int) -> list[dict[str, Any]]:
-        async with sem:
-            p = f"{path}{separator}limit={page_size}&offset={offset}"
-            d = await request_json(instance_name, "GET", p, **kwargs)
-            return d.get("data", {}).get("objects", [])
-
+    remaining_offsets = range(page_size, target, page_size)
     page_results = await asyncio.gather(*[_fetch_page(o) for o in remaining_offsets])
 
     all_items = list(first_objects)
-    for page_items in page_results:
+    inconsistent = len(first_objects) != min(page_size, total)
+    for offset, (page_items, page_total) in zip(remaining_offsets, page_results):
+        if (
+            len(page_items) != min(page_size, total - offset)
+            or type(page_total) is not int or page_total != total
+        ):
+            inconsistent = True
         all_items.extend(page_items)
 
+    if inconsistent:
+        return _incomplete(
+            all_items,
+            f"CSE pages disagree with the initial data.total ({total}) or page size. "
+            "The listing may be incomplete. Recheck before relying on absence.",
+        )
     if len(all_items) > target:
         all_items = all_items[:target]
     truncated = total > target

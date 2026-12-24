@@ -57,10 +57,7 @@ def register_tools(mcp: FastMCP) -> None:
             tail_messages: Number of most recent messages to return inline. Default 5.
         """
         duration_seconds = min(max(1, duration_seconds), MAX_DURATION)
-        logger.info(
-            "live_tail: instance=%s filter=%r duration=%ds",
-            instance, filter_query, duration_seconds,
-        )
+        logger.info("live_tail: instance=%s duration=%ds", instance, duration_seconds)
 
         tail_id: str | None = None
         try:
@@ -124,7 +121,7 @@ def register_tools(mcp: FastMCP) -> None:
             cache_items = [{"message": msg} for msg in all_messages]
             cache_id = cache.store(
                 cache_items,
-                f"livetail:{instance}:{filter_query}",
+                f"livetail:{instance}",
                 ttl=600,
             )
 

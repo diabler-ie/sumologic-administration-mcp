@@ -420,11 +420,11 @@ Request:
 
 | API | Pattern |
 |---|---|
-| **Monitors (v2)** | `?limit=100&offset=0` -- response includes `next` URL if more pages exist |
-| **Dashboards (v2)** | `?limit=100&offset=0` |
+| **Monitors (v1)** | Walk `children` from `/api/v1/monitors/root` and follow each folder ID |
+| **Dashboards (v2)** | Pass `next` as the next request's `token` |
 | **Collectors (v1)** | `?limit=100&offset=0` -- no `next` URL in response, must manage offset manually |
-| **Partitions (v1)** | No pagination -- returns all |
-| **CSE APIs** | `?limit=100&offset=0` -- response includes `data.total` for total count |
+| **Partitions (v1)** | Pass `next` as the next request's `token` |
+| **CSE offset listings** | `limit` and `offset` with `data.objects` and `data.total`. Check warnings before interpreting absence. |
 | **Search results** | `?limit=100&offset=0` for messages/records |
 
 ---

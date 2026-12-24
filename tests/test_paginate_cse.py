@@ -167,3 +167,60 @@ class TestPaginateCsePathHandling:
         path = mock_request.call_args[0][2]
         assert "/sec/v1/signals?q=status%3Anew&" in path
         assert "limit=" in path
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [{}, {"total": None}, {"total": -1}, {"total": True}, {"total": "2"}, {"total": 0}, {"total": 1}],
+)
+async def test_unreliable_total_keeps_first_page_with_warning(metadata) -> None:
+    rows = _make_objects(0, 3)
+    with patch("sumologic_mcp.client.request_json", new_callable=AsyncMock) as request:
+        request.return_value = {"data": {"objects": rows, **metadata}}
+        result = await paginate_cse("acme", "/sec/v1/signals", max_items=2)
+    assert result.items == rows[:2]
+    assert result.truncated
+    assert "data.total" in result.warning
+    assert "local limit" in result.warning
+    request.assert_awaited_once()
+
+
+async def test_missing_total_does_not_prove_a_clean_zero() -> None:
+    with patch("sumologic_mcp.client.request_json", new_callable=AsyncMock) as request:
+        request.return_value = {"data": {"objects": []}}
+        result = await paginate_cse("acme", "/sec/v1/signals")
+    assert result.items == []
+    assert result.truncated
+    assert "data.total" in result.warning
+
+
+@pytest.mark.parametrize("body", [{}, {"total": 0}, {"objects": None}, {"objects": [1]}])
+async def test_malformed_page_cannot_be_mistaken_for_empty(body) -> None:
+    with patch("sumologic_mcp.client.request_json", new_callable=AsyncMock) as request:
+        request.return_value = {"data": body}
+        with pytest.raises(ValueError, match="data.objects"):
+            await paginate_cse("acme", "/sec/v1/signals")
+
+
+async def test_short_followup_page_cannot_establish_completeness() -> None:
+    with patch("sumologic_mcp.client.request_json", new_callable=AsyncMock) as request:
+        request.side_effect = [
+            _make_cse_response(_make_objects(0, 2), 4),
+            _make_cse_response(_make_objects(2, 1), 4),
+        ]
+        result = await paginate_cse("acme", "/sec/v1/signals", page_size=2)
+    assert result.items == _make_objects(0, 3)
+    assert result.truncated
+    assert "4" in result.warning
+
+
+async def test_changed_total_is_visible_even_if_the_expected_row_count_arrives() -> None:
+    with patch("sumologic_mcp.client.request_json", new_callable=AsyncMock) as request:
+        request.side_effect = [
+            _make_cse_response(_make_objects(0, 2), 4),
+            _make_cse_response(_make_objects(2, 2), 5),
+        ]
+        result = await paginate_cse("acme", "/sec/v1/signals", page_size=2)
+    assert result.items == _make_objects(0, 4)
+    assert result.truncated
+    assert "data.total" in result.warning

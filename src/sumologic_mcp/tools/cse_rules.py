@@ -9,7 +9,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from ..client import ensure_success, request, request_json, paginate_cse
-from ..cache import store_and_profile
+from ..cache import store_paginated
 from ..util import format_response, safe_id, tool_safe, write_tool
 from ..multi import (
     multi_instance, _resolve_targets, multi_instance_write,
@@ -309,10 +309,7 @@ def register_tools(mcp: FastMCP) -> None:
         })
         path = f"/sec/v1/rules?{params}" if params else "/sec/v1/rules"
         result = await paginate_cse(instance, path, max_items=max_results)
-        return store_and_profile(
-            result.items, f"rules:{instance}",
-            truncated=result.truncated, extra=extra,
-        )
+        return store_paginated(result, f"rules:{instance}", extra=extra)
 
     @mcp.tool()
     @tool_safe
@@ -445,7 +442,7 @@ def register_tools(mcp: FastMCP) -> None:
                 if started and started < in_progress_cutoff:
                     baseline_stuck.append(base_record)
 
-        return format_response(data={
+        data: dict[str, Any] = {
             "total_rules": len(result.items),
             "disabled_count": len(disabled),
             "disabled": disabled,
@@ -462,7 +459,13 @@ def register_tools(mcp: FastMCP) -> None:
             "baseline_stuck_in_progress_count": len(baseline_stuck),
             "baseline_stuck_in_progress": baseline_stuck,
             "baseline_age_threshold_days": baseline_in_progress_max_age_days,
-        })
+        }
+        if result.truncated:
+            data["truncated"] = True
+            data["warning"] = result.warning or (
+                "The rule listing reached its limit. Audit counts cover fetched rules only."
+            )
+        return format_response(data=data)
 
     @mcp.tool()
     @tool_safe

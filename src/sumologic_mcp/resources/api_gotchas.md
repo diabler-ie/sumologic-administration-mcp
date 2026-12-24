@@ -29,7 +29,6 @@ https://api.{deployment}.sumologic.com/api/v1/
 - Some endpoints return `301 Moved` with a `Location` header pointing to the correct regional URL
 - Others return `404 Not Found` or `401 Unauthorized` when hitting the wrong region
 - **The Search Job API** is the most forgiving -- it often works across regions because the job ID is globally resolvable
-- **The Monitors API (v2)** is the least forgiving -- hitting the wrong region returns `404` with no redirect hint
 
 **Rule:** Always configure the correct regional base URL upfront. Don't rely on redirects.
 
@@ -53,8 +52,8 @@ Not all access keys are equal. An access key's capabilities are determined by th
 | `View Collectors` | `GET /api/v1/collectors` |
 | `Manage Collectors` | `POST/PUT/DELETE /api/v1/collectors` |
 | `View Searches` | Creating and polling search jobs |
-| `View Monitors` | `GET /api/v2/monitors` |
-| `Manage Monitors` | `POST/PUT/DELETE /api/v2/monitors` |
+| `View Monitors` | `GET /api/v1/monitors/root` and `GET /api/v1/monitors/{id}` |
+| `Manage Monitors` | `POST /api/v1/monitors` and `PUT/DELETE /api/v1/monitors/{id}` |
 | `CSE Admin` | CSE write operations (suppressions, rules, etc.) |
 
 If you get `403 Forbidden` on an endpoint that should work, check the access key's role.
@@ -63,13 +62,16 @@ If you get `403 Forbidden` on an endpoint that should work, check the access key
 
 ## API Versioning Inconsistencies
 
-### Monitors is v2, everything else is v1
+### Routes used by the server
 
 ```
 # Monitors
-GET /api/v2/monitors
+GET /api/v1/monitors/root
 
-# Everything else
+# Dashboards
+GET /api/v2/dashboards
+
+# Collectors, partitions and search
 GET /api/v1/collectors
 GET /api/v1/partitions
 GET /api/v1/search/jobs
@@ -78,7 +80,7 @@ GET /api/v1/search/jobs
 GET /api/sec/v1/insights  # still v1, just under /sec/
 ```
 
-The Monitors API was rewritten as v2 with a different response structure. Don't assume consistency.
+Check the version and response shape for each operation.
 
 ---
 
@@ -99,11 +101,11 @@ Collector and Source responses wrap the actual object in an extra layer:
 { "collector": { "id": ..., "name": ... } }
 ```
 
-Most other endpoints don't do this. Monitors use `data: []`, CSE uses `data: { objects: [] }`.
+Monitor folders expose `children`. CSE offset listings use `data.objects`.
 
 ### CSE response envelope
 
-CSE API responses use a consistent envelope:
+CSE offset listings expect this envelope.
 
 ```json
 {
@@ -114,13 +116,16 @@ CSE API responses use a consistent envelope:
 }
 ```
 
-Log Management API responses do NOT use this pattern. They use varying structures per endpoint.
+If the reported total is missing or conflicts with the pages, the server
+marks results `truncated` and includes a warning. Counts cover only the
+returned rows. Recheck coverage before acting on a missing item. An
+unusable `data.objects` array produces an error.
 
 ### Pagination response fields differ
 
 | API | Pagination indicator |
 |---|---|
-| Monitors (v2) | `next` field with full URL for next page |
+| Monitors (v1) | Walk folder children starting at `root` |
 | CSE | `data.total` -- calculate if more pages exist |
 | Collectors | No indicator -- manage offset/limit manually |
 | Search results | Offset-based with message/record count from job status |
@@ -204,27 +209,18 @@ The numeric `readableId` (e.g., `869`) shown in the CSE UI is NOT accepted by AP
 
 ---
 
-## Monitors API (v2)
+## Monitors API (v1)
 
-### The response nesting is deep
+`list_monitors` and `get_triggered_monitors` walk the folder tree from
+`GET /api/v1/monitors/root`. The latter checks the current status of each
+visited monitor for `Critical`, `Warning` or `MissingData`. A depth warning
+means some folders were skipped. Even a triggered count of zero then
+applies only to visited folders.
 
-Monitor configuration is nested like this:
-```
-data[].content.triggers[].notifications[].notification
-```
-
-That's 5 levels deep before you reach the actual notification configuration.
-
-### `filter=triggered` only returns currently-triggered monitors
-
-It does NOT return monitors that triggered recently but are now resolved. For history, you need the trigger state endpoint.
-
-### Muting is a separate endpoint, not a status field
-
-You can't mute a monitor by setting `isEnabled: false`. That disables evaluation entirely. Muting (stopping notifications while still evaluating) requires:
-```
-PUT /api/v2/monitors/{monitorId}/mute
-```
+Use `get_monitor` for the full definition, including
+`notifications[].notification`. The `mute_monitor` tool uses
+`PUT /api/v1/monitors/{monitorId}/mute` or the corresponding `/unmute`
+action. Disabling evaluation has a different effect.
 
 ---
 
@@ -241,7 +237,7 @@ PUT /api/v2/monitors/{monitorId}/mute
 }
 ```
 
-**v2 APIs (Monitors):**
+**v2 APIs:**
 ```json
 {
   "errors": [

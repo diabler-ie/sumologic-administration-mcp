@@ -156,6 +156,11 @@ consequence.
 
 ## Cache (`cache.py`, `tools/cache_tools.py`)
 
+- **`store_and_profile` combines source warnings before storing the entry.**
+  A dashboard result can hit the cap and miss a library folder at the
+  same time. Merging the folder warning by key used to erase the cap
+  explanation. Carry both through `profile` and `query_cached`. Reaching
+  the last cached page says nothing about unfetched source rows.
 - **`query_cached` refuses responses over ~5 MB with a structured error
   carrying `avg bytes/item` and a recommended limit** — the MCP stdio
   transport crashes (`Connection closed -32000`, manual reconnect) somewhere
@@ -447,12 +452,19 @@ the decisions that are easy to undo by accident.
   widens the result. The field pattern once swallowed the dash into the
   name, so `-status:"closed"` became an unknown field and every call
   returned zero.
-- **`CSE_PAGE_SIZE = 100`; `list_signals` uses `/signals` not
-  `/signals/all`** — `/signals` rejects `limit > 100` with 400;
+- **`CSE_PAGE_SIZE` defaults to 50. `list_signals` uses `/signals`.**
+  `/signals` rejects `limit > 100` with 400.
   `/signals/all` is token-paginated while `paginate_cse` sends
   `offset`/`limit`. `sortBy`/`sortDir` are not supported there.
 - **`paginate_cse` fetches page one for the total, then up to five pages in
   parallel** — a 1000-item fetch was ~20 serial requests.
+- **`paginate_cse` treats missing or inconsistent totals as incomplete.**
+  A missing total once caused the client to slice populated pages down to
+  zero. Preserve usable rows within the caller's cap and carry the reason
+  through `store_paginated`, including after local filtering. A malformed
+  object array is an error. A partial list cannot establish which tuning
+  expressions are missing, so skip gap probes and refuse ghost resolution.
+  These are defensive checks for response drift, covered by synthetic tests.
 - **Over-fetch multiplier `max(max_results * 5, 500)` when client-side
   filtering is active; `max_results` enforced after filtering; warn when
   the time window may exceed the fetch horizon** — see `KNOWN_ISSUES.md`
@@ -588,6 +600,13 @@ the decisions that are easy to undo by accident.
   discriminator differs between GET and PUT, and stripping permissions was
   one of the original review bugs.
 - **`get_triggered_monitors` handles `status` as a list of strings.**
+- **`_walk_monitor_tree` and `_walk_folder` disclose depth limits.**
+  A skipped subtree can hide every firing monitor or library dashboard.
+  Keep visited items and carry the warning through both monitor tools.
+  A missing monitor children array cannot establish that a folder is empty.
+- **`_layout_key_mismatch` validates keys before sorting differences.**
+  An absent key alongside a string made the diagnostic itself raise a
+  comparison error. Name the malformed layout entry instead.
 - **`create_dashboard` sends the mandatory v2 dashboard-level `timeRange`;
   `_layout_key_mismatch` is refused on create and on updates that touch
   panels or layout** — every create 400'd without `timeRange`, and
@@ -679,6 +698,10 @@ the decisions that are easy to undo by accident.
 
 ## Live tail (`tools/livetail.py`)
 
+- **`live_tail` omits filter text from its cache label and info log.**
+  Labels feed cache IDs, filenames, catalog entries and log lines.
+  Filename escaping leaves hostnames and other filter values recognizable.
+  Keep the filter in the request and the direct response.
 - **`/latest/{offset}` is inclusive and `currentOffset` is the last
   returned message's offset, so the +1 advance is correct** — the fallback
   when `currentOffset` is absent uses the last message's own offset rather

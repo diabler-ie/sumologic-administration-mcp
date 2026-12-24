@@ -9,7 +9,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from ..client import ensure_success, request, request_json, paginate_cse
-from ..cache import store_and_profile
+from ..cache import store_paginated
 from ..util import format_response, label_entity, safe_id, tool_safe, write_tool
 from ..multi import (
     multi_instance, _resolve_targets, multi_instance_write,
@@ -65,10 +65,7 @@ def register_tools(mcp: FastMCP) -> None:
         params = _build_query_string({"q": api_q})
         path = f"/sec/v1/entities?{params}" if params else "/sec/v1/entities"
         result = await paginate_cse(instance, path, max_items=max_results)
-        return store_and_profile(
-            result.items, f"entities:{instance}",
-            truncated=result.truncated, extra=extra,
-        )
+        return store_paginated(result, f"entities:{instance}", extra=extra)
 
     @mcp.tool()
     @tool_safe

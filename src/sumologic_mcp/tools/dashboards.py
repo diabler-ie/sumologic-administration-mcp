@@ -116,14 +116,12 @@ def _build_layout(layout: str, panel_keys: list[str]) -> dict | None:
     except json.JSONDecodeError as exc:
         raise ValueError(f"layout does not parse as JSON ({exc}).") from None
 
-    structures = layout_obj.get("layoutStructures", [])
-    for s in structures:
-        if isinstance(s.get("structure"), dict):
-            s["structure"] = json.dumps(s["structure"])
-
     mismatch = _layout_key_mismatch(panel_keys, layout_obj)
     if mismatch:
         raise ValueError(mismatch)
+    for s in layout_obj.get("layoutStructures") or []:
+        if isinstance(s.get("structure"), dict):
+            s["structure"] = json.dumps(s["structure"])
     return layout_obj
 
 
@@ -137,7 +135,12 @@ def _layout_key_mismatch(panel_keys: list[str], layout_obj: dict | None) -> str 
     onto the current body before PUT.
     """
     structures = (layout_obj or {}).get("layoutStructures", []) or []
-    structure_keys = {s.get("key") for s in structures if isinstance(s, dict)}
+    structure_keys: set[str] = set()
+    for i, structure in enumerate(structures):
+        key = structure.get("key") if isinstance(structure, dict) else None
+        if not isinstance(key, str) or not key:
+            return f"layout/panel key mismatch — layoutStructures[{i}].key must be a nonempty string."
+        structure_keys.add(key)
     panel_key_set = set(panel_keys)
     missing = panel_key_set - structure_keys
     extra = structure_keys - panel_key_set
@@ -227,6 +230,10 @@ async def _walk_folder(
     NOT usable with get_dashboard).
     """
     if depth > 3:
+        if children:
+            warning = "Dashboard folder depth limit reached. Deeper items were skipped."
+            if warning not in errors:
+                errors.append(warning)
         return
     headers = {"isAdminMode": "true"} if admin_mode else {}
     for child in children:

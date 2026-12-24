@@ -9,7 +9,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from ..client import ensure_success, request, request_json, paginate_cse
-from ..cache import store_and_profile
+from ..cache import store_paginated
 from ..util import format_response, parse_bool_arg, parse_id_list, safe_id, tool_safe, write_tool
 from ..util import identity_guard, label_cse_name, label_insight
 from ..multi import (
@@ -104,7 +104,7 @@ def register_tools(mcp: FastMCP) -> None:
             }
         if matched > max_results:
             extra["truncated_to_max_results"] = True
-        if result.truncated and (from_time or to_time):
+        if result.truncated and not result.warning and (from_time or to_time):
             extra["warning"] = (
                 f"The raw fetch hit its limit ({fetch_limit} insights, newest-first) "
                 f"before the time filter was applied. The requested window may extend "
@@ -112,7 +112,7 @@ def register_tools(mcp: FastMCP) -> None:
                 f"artifact rather than a true absence. Raise max_results or narrow "
                 f"the time range."
             )
-        return store_and_profile(insights, f"insights:{instance}", truncated=result.truncated, extra=extra or None)
+        return store_paginated(result, f"insights:{instance}", items=insights, extra=extra)
 
     @mcp.tool()
     @tool_safe
@@ -435,7 +435,7 @@ def register_tools(mcp: FastMCP) -> None:
             max_results: Max items to return. Default 100.
         """
         result = await paginate_cse(instance, "/sec/v1/custom-insights", max_items=max_results)
-        return store_and_profile(result.items, f"custom_insights:{instance}", truncated=result.truncated)
+        return store_paginated(result, f"custom_insights:{instance}")
 
     @mcp.tool()
     @tool_safe
@@ -620,7 +620,7 @@ def register_tools(mcp: FastMCP) -> None:
             }
         if matched > max_results:
             extra["truncated_to_max_results"] = True
-        if result.truncated and (from_time or to_time):
+        if result.truncated and not result.warning and (from_time or to_time):
             extra["warning"] = (
                 f"The raw fetch hit its limit ({fetch_limit} signals, newest-first) "
                 f"before the time filter was applied. The requested window may extend "
@@ -628,7 +628,7 @@ def register_tools(mcp: FastMCP) -> None:
                 f"artifact rather than a true absence. Raise max_results or narrow "
                 f"the time range."
             )
-        return store_and_profile(signals, f"signals:{instance}", truncated=result.truncated, extra=extra or None)
+        return store_paginated(result, f"signals:{instance}", items=signals, extra=extra)
 
     @mcp.tool()
     @tool_safe

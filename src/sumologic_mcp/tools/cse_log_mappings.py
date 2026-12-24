@@ -9,7 +9,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from ..client import ensure_success, request, request_json, paginate_cse
-from ..cache import store_and_profile
+from ..cache import store_and_profile, store_paginated
 from ..util import format_response, safe_id, tool_safe, write_tool
 from ..util import identity_guard, label_mapping
 from ..multi import (
@@ -83,10 +83,7 @@ def register_tools(mcp: FastMCP) -> None:
         params = _build_query_string({"q": api_q})
         path = f"/sec/v1/log-mappings?{params}" if params else "/sec/v1/log-mappings"
         result = await paginate_cse(instance, path, max_items=max_results)
-        return store_and_profile(
-            result.items, f"log_mappings:{instance}",
-            truncated=result.truncated, extra=extra,
-        )
+        return store_paginated(result, f"log_mappings:{instance}", extra=extra)
 
     @mcp.tool()
     @tool_safe

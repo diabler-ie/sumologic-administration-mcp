@@ -10,7 +10,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from ..client import ensure_success, request, request_json, paginate_cse
-from ..cache import store_and_profile
+from ..cache import store_paginated
 from ..util import (
     error_warrants_verification,
     format_response,
@@ -96,7 +96,7 @@ async def _resolve_ghost_tuning_expression(
             f"Tuning-expression listing on {instance} was truncated at "
             f"{len(result.items)} items — refusing ghost resolution for "
             f"{name!r}: a real tuning expression with this name may exist "
-            f"beyond the listing cap and gap-probing could delete a live TE. "
+            f"outside the returned rows and gap-probing could delete a live TE. "
             f"Resolve the name conflict manually."
         )
 
@@ -461,7 +461,7 @@ def register_tools(mcp: FastMCP) -> None:
         result = await paginate_cse(
             instance, "/sec/v1/rule-tuning-expressions", max_items=max_results,
         )
-        return store_and_profile(result.items, f"tuning_expressions:{instance}", truncated=result.truncated)
+        return store_paginated(result, f"tuning_expressions:{instance}")
 
     @mcp.tool()
     @tool_safe
@@ -978,7 +978,7 @@ def register_tools(mcp: FastMCP) -> None:
         gap_ghosts: list[dict[str, Any]] = []
         gap_probe_errors: dict[str, str] = {}
         gap_probe_attempted = 0
-        if include_gap_probe and present_ids:
+        if include_gap_probe and present_ids and not result.truncated:
             gap_ids = sorted(
                 i for i in range(1, max(present_ids) + 1) if i not in present_ids
             )[:gap_probe_limit]
@@ -1019,6 +1019,11 @@ def register_tools(mcp: FastMCP) -> None:
             "missing_from_list_count": len(gap_ghosts),
             "missing_from_list": gap_ghosts,
         }
+        if result.truncated:
+            data_out["truncated"] = True
+            data_out["warning"] = result.warning or "The tuning-expression listing reached its limit."
+            if include_gap_probe:
+                data_out["warning"] += " Gap probes skipped because the listing is incomplete."
         if gap_probe_errors:
             data_out["gap_probe_errors"] = gap_probe_errors
             data_out["warning"] = (

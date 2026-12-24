@@ -20,9 +20,12 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .util import ensure_private_dir, env_int
+
+if TYPE_CHECKING:
+    from .client import PaginatedResult
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +230,7 @@ class CacheEntry:
     truncated: bool = False
     file_path: str | None = None
     file_error: str | None = None
+    warning: str | None = None
 
     @property
     def expired(self) -> bool:
@@ -239,14 +243,19 @@ class ResponseCache:
     def __init__(self) -> None:
         self._store: dict[str, CacheEntry] = {}
 
-    def store(self, items: list[dict[str, Any]], source_label: str = "", ttl: int = DEFAULT_TTL, truncated: bool = False) -> str:
+    def store(
+        self, items: list[dict[str, Any]], source_label: str = "",
+        ttl: int = DEFAULT_TTL, truncated: bool = False, *,
+        warning: str | None = None, truncation_warning: str | None = None,
+    ) -> str:
         """Cache a list of items and return a cache_id.
 
         Args:
             ttl: Seconds the entry stays queryable; at most ``MAX_LIVE_TTL``,
                  the bound the mirror sweep honours.
-            truncated: If True, the API had more items than were fetched.
-                       Surfaced in profile() so callers know data may be incomplete.
+            truncated: True if the source listing may be incomplete.
+            warning: Independent source warning, retained on subsequent reads.
+            truncation_warning: Explanation when a result cap is not the cause.
         """
         if ttl > MAX_LIVE_TTL:
             raise ValueError(
@@ -293,6 +302,12 @@ class ResponseCache:
         # Evict oldest entries if we'd exceed the size cap
         self._evict_for_space(size_bytes)
 
+        if truncated:
+            reason = truncation_warning or (
+                "The source listing was truncated. Increase max_results to request more items."
+            )
+            warning = f"{reason} | {warning}" if warning else reason
+
         self._store[cache_id] = CacheEntry(
             items=items,
             source_label=source_label,
@@ -300,6 +315,7 @@ class ResponseCache:
             ttl=ttl,
             size_bytes=size_bytes,
             truncated=truncated,
+            warning=warning,
             file_path=file_path,
             file_error=file_error,
         )
@@ -360,10 +376,8 @@ class ResponseCache:
         }
         if entry.truncated:
             result["truncated"] = True
-            result["warning"] = (
-                f"The API returned more items than the max_results limit ({len(items)} fetched, more exist). "
-                f"Increase max_results to fetch the complete set."
-            )
+        if entry.warning:
+            result["warning"] = entry.warning
         if entry.file_path:
             result["file"] = entry.file_path
             result["file_usage"] = (
@@ -468,6 +482,10 @@ class ResponseCache:
         }
         if entry.file_path:
             result["file"] = entry.file_path
+        if entry.truncated:
+            result["truncated"] = True
+        if entry.warning:
+            warnings.insert(0, entry.warning)
         if unmatched and items:
             warnings.append(
                 f"Requested field(s) {unmatched} matched no returned item. "
@@ -793,11 +811,25 @@ def search_result_response(
     return json.dumps(cached_resp, indent=2, default=str)
 
 
+def store_paginated(
+    result: PaginatedResult, source_label: str, *,
+    items: list[dict[str, Any]] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> str:
+    """Carry source coverage through local filtering, even for zero matches."""
+    return store_and_profile(
+        result.items if items is None else items, source_label,
+        truncated=result.truncated, truncation_warning=result.warning, extra=extra,
+    )
+
+
 def store_and_profile(
     items: list[dict[str, Any]],
     source_label: str,
     truncated: bool = False,
     extra: dict[str, Any] | None = None,
+    *,
+    truncation_warning: str | None = None,
 ) -> str:
     """Cache items, build a profile, and return a JSON-serialized response string.
 
@@ -805,8 +837,13 @@ def store_and_profile(
     Pass `extra` to merge additional fields (e.g. {"summary": {...}}, {"time_filter": {...}})
     into the profile before serialization.
     """
-    cache_id = cache.store(items, source_label=source_label, truncated=truncated)
+    # Merge independent warnings once, before caching. Keep the caller's
+    # extra fields intact, including when one dict is shared across tenants.
+    metadata = dict(extra or {})
+    cache_id = cache.store(
+        items, source_label=source_label, truncated=truncated,
+        warning=metadata.pop("warning", None), truncation_warning=truncation_warning,
+    )
     profile = cache.profile(cache_id)
-    if extra:
-        profile.update(extra)
+    profile.update(metadata)
     return json.dumps(profile, indent=2, default=str)

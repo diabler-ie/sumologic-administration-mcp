@@ -231,3 +231,27 @@ def test_layout_key_mismatch_missing_layout_with_panels() -> None:
 
 def test_layout_key_mismatch_no_panels_no_layout() -> None:
     assert _layout_key_mismatch([], None) is None
+
+
+def test_layout_missing_key_and_extra_structure_return_diagnostic() -> None:
+    # Sorting an orphan key alongside None used to raise TypeError.
+    layout = {"layoutStructures": [{"key": "orphan"}, {}]}
+    msg = _layout_key_mismatch(["a"], layout)
+    assert msg and "layoutStructures[1].key" in msg
+
+
+def test_invalid_layout_entry_is_identified_before_serialization() -> None:
+    with pytest.raises(ValueError, match=r"layoutStructures\[0\].key"):
+        _build_layout('{"layoutStructures":[null]}', ["a"])
+
+
+async def test_folder_depth_warning_only_when_skipping_items() -> None:
+    from sumologic_mcp.tools.dashboards import _walk_folder
+
+    errors = []
+    await _walk_folder("acme", [], [], errors, depth=4)
+    assert not errors
+    for _ in range(2):
+        await _walk_folder("acme", [{"itemType": "Dashboard"}], [], errors, depth=4)
+    assert len(errors) == 1
+    assert "depth limit" in errors[0]

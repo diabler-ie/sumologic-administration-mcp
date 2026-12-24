@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from sumologic_mcp.client import PaginatedResult
 
 
@@ -90,3 +92,27 @@ class TestGapProbeErrors:
         assert data["missing_from_list_count"] == 1
         assert data["missing_from_list"][0]["id"] == "TUNING-EXPRESSION-2"
         assert "gap_probe_errors" not in data
+
+
+async def test_incomplete_list_cannot_establish_gaps() -> None:
+    response = {"data": {"objects": [_te(1), _te(3)]}}
+    with patch("sumologic_mcp.client.request_json", AsyncMock(return_value=response)), \
+         patch("sumologic_mcp.tools.cse_rule_tuning.request", new_callable=AsyncMock) as probe:
+        data = await _run_audit()
+    assert data["total_expressions"] == 2
+    assert data["truncated"] is True
+    assert "data.total" in data["warning"]
+    assert "skipped" in data["warning"]
+    assert data["gap_probe_attempted"] == 0
+    probe.assert_not_awaited()
+
+
+async def test_missing_total_blocks_ghost_resolution_before_any_probe() -> None:
+    from sumologic_mcp.tools.cse_rule_tuning import _resolve_ghost_tuning_expression
+
+    response = {"data": {"objects": [_te(1), _te(3)]}}
+    with patch("sumologic_mcp.client.request_json", AsyncMock(return_value=response)), \
+         patch("sumologic_mcp.tools.cse_rule_tuning.request", new_callable=AsyncMock) as probe:
+        with pytest.raises(RuntimeError, match="refusing ghost resolution"):
+            await _resolve_ghost_tuning_expression("acme", "missing", {})
+    probe.assert_not_awaited()

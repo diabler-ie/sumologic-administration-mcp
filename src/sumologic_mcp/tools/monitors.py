@@ -8,7 +8,7 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from ..client import ensure_success, request, request_json
+from ..client import PaginatedResult, ensure_success, request, request_json
 from ..cache import store_and_profile
 from ..util import format_response, safe_id, tool_safe, write_tool
 from ..util import identity_guard, label_name
@@ -38,17 +38,23 @@ def _is_triggered(status: Any) -> bool:
     return status in _TRIGGERED_STATES
 
 
+_DEPTH_WARNING = "Monitor folder depth limit reached. Counts cover visited folders only."
+
+
 async def _walk_monitor_tree(
     instance_name: str, node_id: str = "root", max_depth: int = 10,
-) -> list[dict[str, Any]]:
-    """Recursively walk the monitors library tree to collect all monitors."""
+) -> PaginatedResult:
+    """Report an unexplored subtree even if no monitors were found elsewhere."""
     if max_depth <= 0:
-        return []
+        return PaginatedResult([], truncated=True, warning=_DEPTH_WARNING)
 
     data = await request_json(instance_name, "GET", f"/v1/monitors/{node_id}")
-    children = data.get("children", [])
+    children = data.get("children")
+    if not isinstance(children, list):
+        raise ValueError("Invalid monitor folder response: expected a children array.")
 
     monitors: list[dict[str, Any]] = []
+    incomplete = False
     for child in children:
         if child.get("contentType") == "Monitor":
             monitors.append(child)
@@ -56,8 +62,9 @@ async def _walk_monitor_tree(
             sub_monitors = await _walk_monitor_tree(
                 instance_name, child["id"], max_depth - 1
             )
-            monitors.extend(sub_monitors)
-    return monitors
+            monitors.extend(sub_monitors.items)
+            incomplete |= sub_monitors.truncated
+    return PaginatedResult(monitors, incomplete, _DEPTH_WARNING if incomplete else None)
 
 
 def register_tools(mcp: FastMCP) -> None:
@@ -77,10 +84,13 @@ def register_tools(mcp: FastMCP) -> None:
             instance: Name of the registered Sumo Logic instance.
             max_results: Max monitors to return. Default 500.
         """
-        monitors = await _walk_monitor_tree(instance)
+        result = await _walk_monitor_tree(instance)
+        capped = len(result.items) > max_results
         return store_and_profile(
-            monitors[:max_results], f"monitors:{instance}",
-            truncated=len(monitors) > max_results,
+            result.items[:max_results], f"monitors:{instance}",
+            truncated=capped or result.truncated,
+            truncation_warning=result.warning if not capped else None,
+            extra={"warning": result.warning} if capped and result.warning else None,
         )
 
     @mcp.tool()
@@ -107,11 +117,12 @@ def register_tools(mcp: FastMCP) -> None:
             instance: Name of the registered Sumo Logic instance.
         """
         # Walk tree and filter to triggered
-        monitors = await _walk_monitor_tree(instance)
-        triggered = [m for m in monitors if _is_triggered(m.get("status"))]
-        return format_response(
-            data={"triggered_count": len(triggered), "monitors": triggered},
-        )
+        result = await _walk_monitor_tree(instance)
+        triggered = [m for m in result.items if _is_triggered(m.get("status"))]
+        data: dict[str, Any] = {"triggered_count": len(triggered), "monitors": triggered}
+        if result.truncated:
+            data.update(truncated=True, warning=result.warning)
+        return format_response(data=data)
 
     @mcp.tool()
     @tool_safe
